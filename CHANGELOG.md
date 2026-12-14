@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.51.0 (2026-12-14)
+
 - Local files get Flow in place of Radio: endless play picked by what you like, play
   and skip on this computer, with *Favourites*, *Discover*, *Rediscover* and the
   library's genres. Songs played in the last hours or mostly skipped are left out, and
