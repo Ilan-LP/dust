@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.52.0 (2026-12-15)
+
 - Radio: a new page (sidebar) with internet radio stations from the Radio Browser
   directory, with any source: popular, by genre, by country or found by name, and
   favourites. The song a station is playing shows as the track (player, mini player,
