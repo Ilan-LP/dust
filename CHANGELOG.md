@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.53.0 (2026-12-15)
+
 - Scrobbling to Last.fm and ListenBrainz (Settings → *Account* → *Scrobbling*) for what
   no source reports: the songs radio stations play (once heard for a minute) and local
   files (half heard, or four minutes), with "now playing". Last.fm signs in through
