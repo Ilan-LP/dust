@@ -142,6 +142,8 @@ pub struct Engine {
     /// Where the stream last broke off mid-track and was opened again: breaking off
     /// there once more stops playback instead of retrying forever.
     broken_at: Option<f64>,
+    /// The song the station playing last said was on (for the sleep timer).
+    on_air: Option<String>,
     /// Last automatic reconnect of a lost output (rate limit).
     last_recover: Option<Instant>,
     /// A lost output not reached again yet: playback waits for it.
@@ -194,6 +196,7 @@ impl Engine {
             alive: true,
             restored_at: None,
             broken_at: None,
+            on_air: None,
             last_recover: None,
             reconnect: None,
             awake: None,
@@ -237,6 +240,7 @@ impl Engine {
                     Err(TryRecvError::Empty) => self.step(),
                     Err(TryRecvError::Disconnected) => return,
                 }
+                self.station_tick();
                 if self.last_publish.elapsed() > PUBLISH_EVERY {
                     self.publish(false);
                 }
@@ -369,9 +373,14 @@ impl Engine {
                 s.pause();
                 s.drops_buffer_on_pause()
             });
-            if seek_back {
+            // A station connects again on play anyway.
+            if seek_back && !self.queue.current().is_some_and(Track::is_radio) {
                 self.reposition(pos);
             }
+        } else if self.queue.current().is_some_and(Track::is_radio) {
+            // Live: on from now, not from where it was paused.
+            log_debug!("resume a station: connecting again");
+            self.start_track(0.0);
         } else {
             log_debug!("resume");
             self.playing = true;
@@ -633,6 +642,7 @@ impl Engine {
 
     fn begin(&mut self, stream: Box<dyn Playback>, track: &Track) {
         self.stream = Some(stream);
+        self.on_air = None;
         self.broken_at = None;
         self.fit_stretcher();
         if let Some(s) = self.stretcher.as_mut() {
@@ -652,12 +662,25 @@ impl Engine {
 
     /// Start counting the current stream as a listen of `track`.
     fn start_listen(&mut self, track: &Track) {
-        // Podcast episodes aren't songs: a source's listen reports (Deezer's
-        // history and Flow, a server's play counts, Last.fm) are for songs only.
-        let Some(stream) = self.stream.as_ref().filter(|_| !track.is_episode()) else { return };
+        // Podcast episodes and radio stations aren't songs: a source's listen
+        // reports (Deezer's history and Flow, a server's play counts, Last.fm) are
+        // for songs only.
+        let Some(stream) = self.stream.as_ref().filter(|_| track.is_song()) else { return };
         let Some(source) = self.source.clone() else { return };
         let flow = self.queue.flow.clone();
         self.listens.start(self.library.as_deref(), source, stream.song_id(), stream.format(), track, flow);
+    }
+
+    /// A station moved on to another song: with the sleep timer set to the end of
+    /// a track (or album, or queue: a station has nothing after it), that's it.
+    fn station_tick(&mut self) {
+        let Some(title) = self.stream.as_ref().and_then(|s| s.live()).and_then(|live| live.title()) else { return };
+        let song_ended = self.on_air.as_ref().is_some_and(|before| *before != title);
+        self.on_air = Some(title);
+        if song_ended && self.queue.current().is_some_and(Track::is_radio) && self.sleep.stops_after(None, None, true) {
+            self.sleep_now();
+            self.publish(true);
+        }
     }
 
     /// The current listen is over: report it, and hand it to the UI's play history.
@@ -896,6 +919,10 @@ impl Engine {
     }
 
     fn seek(&mut self, t: f64) {
+        // A station plays live: there's nowhere to go.
+        if self.queue.current().is_some_and(Track::is_radio) {
+            return;
+        }
         // Restored and not started yet: just move where play will begin.
         if self.stream.is_none()
             && let Some(at) = self.restored_at.as_mut()
@@ -1098,7 +1125,7 @@ impl Engine {
     /// out, else (or with no `gain`) not at all.
     fn level_of(&self, track: Option<&Track>) -> f32 {
         match track {
-            Some(t) if self.even_loudness => dsp::level_factor(t.gain.unwrap_or(if t.is_episode() { 0.0 } else { UNKNOWN_GAIN })),
+            Some(t) if self.even_loudness => dsp::level_factor(t.gain.unwrap_or(if !t.is_song() { 0.0 } else { UNKNOWN_GAIN })),
             _ => 1.0,
         }
     }
@@ -1240,6 +1267,13 @@ impl Engine {
             st.queue_version += 1;
         }
         st.flow = self.queue.flow.clone();
+        let live = self.stream.as_ref().and_then(|s| s.live()).and_then(|live| live.title());
+        // A station's new song shows at once, as the track playing.
+        let repaint = repaint || live != st.live;
+        if let (Some(title), Some(station)) = (&live, st.track.as_mut().filter(|t| t.is_radio())) {
+            *station = on_air(station, title);
+        }
+        st.live = live;
         drop(st);
         if self.playing != self.awake.is_some() {
             log_debug!("{} keeping the system awake", if self.playing { "start" } else { "stop" });
@@ -1269,6 +1303,17 @@ fn lock(status: &Mutex<Status>) -> std::sync::MutexGuard<'_, Status> {
     status.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A station as shown while it plays `live` ("Artist - Title"): the song's title
+/// and artist, the station's name as the album (the artist, when the station
+/// gives no artist).
+fn on_air(station: &Track, live: &str) -> Track {
+    let (artist, title) = crate::radio::split_title(live);
+    let (artist, album) = match artist {
+        Some(artist) => (artist.to_string(), station.title.clone()),
+        None => (station.title.clone(), String::new()),
+    };
+    Track { title: title.to_string(), artist, album, ..station.clone() }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1306,6 +1351,8 @@ mod tests {
         breaks: Option<(u64, f64, Breaks)>,
         started: Mutex<Vec<u64>>,
         listens: Mutex<Vec<Listen>>,
+        /// What the station opened last says is on.
+        live: Mutex<Option<Arc<crate::radio::Live>>>,
     }
 
     impl Library for FakeLibrary {
@@ -1318,7 +1365,15 @@ mod tests {
                 return Err(OpenError::Unavailable("not available".into()));
             }
             let breaks = self.breaks.filter(|(id, ..)| *id == n(&track.id)).map(|(_, at, how)| (at, how));
-            Ok(Box::new(FakePlayback { id: track.id.clone(), secs: track.duration as f64, written: at, done: false, breaks }))
+            // A station plays on and on, saying what's on.
+            let (secs, live) = if track.is_radio() {
+                let live = crate::radio::Live::new();
+                *self.live.lock().unwrap() = Some(live.clone());
+                (f64::INFINITY, Some(live))
+            } else {
+                (track.duration as f64, None)
+            };
+            Ok(Box::new(FakePlayback { id: track.id.clone(), secs, written: at, done: false, breaks, live }))
         }
 
         fn flow(&self, _: Option<&str>) -> Result<Vec<Track>, crate::model::Error> {
@@ -1353,6 +1408,7 @@ mod tests {
         done: bool,
         /// Where the bytes stop coming, and whether opened again they do again.
         breaks: Option<(f64, Breaks)>,
+        live: Option<Arc<crate::radio::Live>>,
     }
 
     impl Playback for FakePlayback {
@@ -1393,7 +1449,10 @@ mod tests {
                 return Err(OpenError::Unavailable("link expired".into()));
             }
             let breaks = self.breaks.filter(|(_, how)| *how == Breaks::Always);
-            Ok(Box::new(FakePlayback { id: self.id.clone(), secs: self.secs, written: at, done: false, breaks }))
+            Ok(Box::new(FakePlayback { id: self.id.clone(), secs: self.secs, written: at, done: false, breaks, live: self.live.clone() }))
+        }
+        fn live(&self) -> Option<Arc<crate::radio::Live>> {
+            self.live.clone()
         }
     }
 
@@ -1447,6 +1506,63 @@ mod tests {
 
     fn now_playing(e: &Engine) -> Option<u64> {
         e.stream.as_ref().map(|s| n(&s.song_id()))
+    }
+
+    /// A radio station (id `id`): no length, played live.
+    fn station(id: u64) -> Track {
+        let station = crate::model::Station { uuid: id.to_string(), url: "http://s.example/live".into(), ..Default::default() };
+        Track { title: "Jazz FM".into(), origin: crate::model::Origin::Radio(Box::new(station)), ..track(id, 0) }
+    }
+
+    #[test]
+    fn a_station_plays_on_shows_its_song_and_is_not_reported() {
+        let (mut e, library, _tx) = engine(FakeLibrary::default());
+        e.handle(Cmd::Play(vec![station(7)], 0));
+        for _ in 0..20 {
+            e.step();
+        }
+        // Nowhere to seek to: the stream isn't opened again.
+        e.handle(Cmd::Seek(100.0));
+        assert_eq!(*library.opened.lock().unwrap(), [7]);
+        let live = library.live.lock().unwrap().clone().unwrap();
+        live.say("Daft Punk - One More Time");
+        e.publish(false);
+        let shown = lock(&e.status).track.clone().unwrap();
+        assert_eq!((shown.title.as_str(), shown.artist.as_str(), shown.album.as_str()), ("One More Time", "Daft Punk", "Jazz FM"));
+        assert_eq!(lock(&e.status).live.as_deref(), Some("Daft Punk - One More Time"));
+        live.say("Station ID");
+        e.publish(false);
+        let shown = lock(&e.status).track.clone().unwrap();
+        assert_eq!((shown.title.as_str(), shown.artist.as_str(), shown.album.as_str()), ("Station ID", "Jazz FM", ""));
+        e.finish_listen();
+        assert!(library.started.lock().unwrap().is_empty() && library.listens.lock().unwrap().is_empty(), "not a song of the source");
+        assert!(lock(&e.status).played.is_empty(), "nor in the play history");
+    }
+
+    #[test]
+    fn a_paused_station_picks_up_live() {
+        let (mut e, library, _tx) = engine(FakeLibrary::default());
+        e.handle(Cmd::Play(vec![station(7)], 0));
+        e.step();
+        e.handle(Cmd::Toggle);
+        e.handle(Cmd::Toggle);
+        assert!(e.playing);
+        assert_eq!(*library.opened.lock().unwrap(), [7, 7], "connected again on play");
+    }
+
+    #[test]
+    fn sleep_at_the_end_of_the_track_is_the_end_of_the_stations_song() {
+        let (mut e, library, _tx) = engine(FakeLibrary::default());
+        e.handle(Cmd::Play(vec![station(7)], 0));
+        e.step();
+        e.handle(Cmd::Sleep(Some(Sleep::EndOfTrack)));
+        let live = library.live.lock().unwrap().clone().unwrap();
+        live.say("A - One");
+        e.station_tick();
+        assert!(e.playing, "the song plays on");
+        live.say("B - Two");
+        e.station_tick();
+        assert!(!e.playing, "stopped when it ended");
     }
 
     /// A sink that stops working when `broken` is set; counts how many were made.

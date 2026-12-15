@@ -15,6 +15,20 @@ const FOOTER: f32 = 56.0;
 /// Height of the fade between the playlist list and the account card.
 const FADE: f32 = 28.0;
 
+/// Space between the playlists and dust's own pages.
+const DUST_GAP: f32 = 10.0;
+/// A group caption's row and the space under it (with the gaps between them).
+const CAPTION_HEIGHT: f32 = 18.0 + 6.0 + 4.0 + 6.0;
+
+/// A group's name over its pages, as the playlists' caption is drawn.
+fn group_caption(ui: &mut Ui, caption: &str) {
+    if caption.is_empty() {
+        return;
+    }
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+    text_left(ui.painter(), pos2(row.left() + 10.0, row.center().y), caption, ty::OVERLINE, colors().dim, row.width() - 20.0);
+    ui.add_space(4.0);
+}
 impl App {
     pub(in crate::ui) fn sidebar(&mut self, ui: &mut Ui, acts: &mut Actions) {
         if cfg!(target_os = "macos") {
@@ -28,13 +42,17 @@ impl App {
             widgets::wordmark(ui.painter(), pos2(row.left() + 10.0, row.center().y), Align2::LEFT_CENTER, ty::WORDMARK);
             ui.add_space(18.0);
         }
-        self.navigation(ui, acts);
-        self.playlist_list(ui, acts);
+        self.source_part(ui, acts);
+        self.dust_pages(ui, acts);
         self.update_button(ui, acts);
         self.account_card(ui, acts);
     }
 
+    /// The source's pages under its name, its playlists after them (see
+    /// [`App::playlist_list`]).
     fn navigation(&self, ui: &mut Ui, acts: &mut Actions) {
+        let source = self.client.as_ref().map_or_else(String::new, |c| c.id().name.to_uppercase());
+        group_caption(ui, &source);
         ui.spacing_mut().item_spacing.y = 1.0;
         if widgets::sidebar_item(ui, "Home", Some(&shortcuts::label(&shortcuts::page(Key::Num1))), self.browse.view == View::Home).clicked()
         {
@@ -43,24 +61,8 @@ impl App {
         if widgets::sidebar_item(ui, "Search", Some(&shortcuts::label(&shortcuts::SEARCH)), self.browse.view == View::Search).clicked() {
             acts.push(Action::OpenSearch);
         }
-        let pages = self.pages_on();
-        let item = |ui: &mut Ui, page: Page, acts: &mut Actions| {
-            let view = page.view();
-            let keys = page.key_code().map(|key| shortcuts::label(&shortcuts::page(key)));
-            if widgets::sidebar_item(ui, page.label(), keys.as_deref(), self.browse.view == view).clicked() {
-                acts.push(Action::Open(view));
-            }
-        };
-        for page in pages {
-            item(ui, page, acts);
-        }
-        // The Crate, with how many in it are new.
-        if self.prefs.crate_on {
-            let new = self.crates.store.new_count(self.data_key());
-            let count = (new > 0).then(|| new.to_string());
-            if widgets::sidebar_item(ui, "Crate", count.as_deref(), self.browse.view == View::Crate).clicked() {
-                acts.push(Action::OpenCrate(None, None));
-            }
+        for page in self.pages_on().into_iter().filter(|p| !p.is_dusts()) {
+            self.page_item(ui, page, acts);
         }
         ui.spacing_mut().item_spacing.y = 6.0;
         // "PLAYLISTS / n ›" folds the list away or brings it back; + makes a new,
@@ -91,13 +93,10 @@ impl App {
 
     fn playlist_list(&mut self, ui: &mut Ui, acts: &mut Actions) {
         let p = colors();
-        let height = (ui.available_height() - FOOTER - self.update_button_height()).max(0.0);
         if !self.prefs.sidebar_playlists {
-            // Keep the account card at the bottom.
-            ui.allocate_space(vec2(ui.available_width(), height));
             return;
         }
-        egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+        {
             if self.library.playlists_load.is_loading() {
                 ui.spinner();
             } else if let Some(e) = self.library.playlists_load.error() {
@@ -131,11 +130,62 @@ impl App {
                     acts.push(Action::OpenCollection(Coll::from_playlist(playlist)));
                 }
             }
+        }
+    }
+
+    /// The source's part: its pages and playlists, scrolling as one between the
+    /// top and dust's own pages, which stay in sight.
+    fn source_part(&mut self, ui: &mut Ui, acts: &mut Actions) {
+        let height = (ui.available_height() - FOOTER - self.update_button_height() - self.dust_pages_height()).max(0.0);
+        egui::ScrollArea::vertical().id_salt("sidebar-source").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+            self.navigation(ui, acts);
+            self.playlist_list(ui, acts);
         });
-        // Soft fade where the list meets the account card.
+        // Soft fade where it meets dust's pages.
         let edge = ui.cursor().min.y;
         let fade = Rect::from_min_max(pos2(ui.max_rect().left(), edge - FADE), pos2(ui.max_rect().right(), edge));
-        widgets::fade_to(ui.painter(), fade, p.sidebar);
+        widgets::fade_to(ui.painter(), fade, colors().sidebar);
+    }
+
+    fn page_item(&self, ui: &mut Ui, page: Page, acts: &mut Actions) {
+        let view = page.view();
+        let keys = page.key_code().map(|key| shortcuts::label(&shortcuts::page(key)));
+        if widgets::sidebar_item(ui, page.label(), keys.as_deref(), self.browse.view == view).clicked() {
+            acts.push(Action::Open(view));
+        }
+    }
+
+    /// dust's own pages, the same with every source, under DUST: kept above the
+    /// account card, so however many playlists there are, they show.
+    fn dust_pages(&self, ui: &mut Ui, acts: &mut Actions) {
+        let own: Vec<Page> = self.pages_on().into_iter().filter(|p| p.is_dusts()).collect();
+        if own.is_empty() && !self.prefs.crate_on {
+            return;
+        }
+        ui.add_space(DUST_GAP);
+        group_caption(ui, "DUST");
+        ui.spacing_mut().item_spacing.y = 1.0;
+        for page in own {
+            self.page_item(ui, page, acts);
+        }
+        // The Crate, with how many in it are new.
+        if self.prefs.crate_on {
+            let new = self.crates.store.new_count(self.data_key());
+            let count = (new > 0).then(|| new.to_string());
+            if widgets::sidebar_item(ui, "Crate", count.as_deref(), self.browse.view == View::Crate).clicked() {
+                acts.push(Action::OpenCrate(None, None));
+            }
+        }
+        ui.spacing_mut().item_spacing.y = 6.0;
+    }
+
+    /// The height [`App::dust_pages`] takes.
+    fn dust_pages_height(&self) -> f32 {
+        let rows = self.pages_on().iter().filter(|p| p.is_dusts()).count() + usize::from(self.prefs.crate_on);
+        if rows == 0 {
+            return 0.0;
+        }
+        DUST_GAP + CAPTION_HEIGHT + rows as f32 * (metrics::NAV_ROW + 1.0) + 6.0
     }
 
     /// Account card; opens the account menu.

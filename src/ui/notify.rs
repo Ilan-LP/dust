@@ -3,7 +3,7 @@
 //! as) and the Linux desktop's notification service. Not on Windows yet: a toast
 //! there needs an installed app identity.
 
-use crate::model::TrackId;
+use crate::model::{Track, TrackId};
 use crate::player::{State, Status};
 use eframe::egui::ViewportInfo;
 
@@ -17,7 +17,7 @@ pub struct Notice {
 /// The track seen playing last, to tell each new one once.
 #[derive(Default)]
 pub struct TrackNotices {
-    seen: Option<TrackId>,
+    seen: Option<(TrackId, String)>,
 }
 
 impl TrackNotices {
@@ -26,7 +26,12 @@ impl TrackNotices {
     /// is only loading or paused waits until it plays; one that started while
     /// not told isn't told later.
     pub fn due(&mut self, st: &Status, tell: bool) -> Option<Notice> {
-        let id = st.track.as_ref().map(|t| t.id.clone());
+        // A radio station's songs change under the same id; until it names one
+        // (or while it's connecting again) there's nothing new to tell.
+        if st.track.as_ref().is_some_and(Track::is_radio) && st.live.is_none() {
+            return None;
+        }
+        let id = st.track.as_ref().map(|t| (t.id.clone(), t.title.clone()));
         if id == self.seen || (id.is_some() && st.state != State::Playing) {
             return None;
         }

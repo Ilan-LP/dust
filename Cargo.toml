@@ -50,6 +50,8 @@ rfd = "0.18"
 rusqlite = { version = "0.44", features = ["bundled"] }
 # Local files: noticing changes in the music folders, to look through them again.
 notify = "9"
+# Radio: this computer's country, offered first.
+sys-locale = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

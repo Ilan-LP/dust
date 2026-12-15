@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Radio: a new page (sidebar) with internet radio stations from the Radio Browser
+  directory, with any source: popular, by genre, by country or found by name, and
+  favourites. The song a station is playing shows as the track (player, mini player,
+  notifications, media controls), with *LIVE* in place of the times; a paused station
+  picks up live, and a dropped stream is connected again
+- The sidebar groups its pages: the source's (and its playlists) under its name, dust's
+  own (Radio, the Crate) under DUST, kept at the bottom
 - Local files: changes in the music folders show by themselves while dust runs (music
   added, retagged, moved or deleted), a few seconds after the copy ends; no need for
   *Look for changes*
