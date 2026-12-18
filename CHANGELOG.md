@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.54.0 (2026-12-18)
+
 - Clear the whole queue in one go: *clear queue* at the top of *up next* (or "Clear the
   queue" in ⌘K) stops playback and empties it; *clear* under *Next up* still drops only
   what's to come
