@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.55.0 (2026-12-21)
+
 - Hover a track's title or artist in the player bar, the mini player or the queue panel
   (*up next*, *history*) for its whole title, every artist and the album
 
