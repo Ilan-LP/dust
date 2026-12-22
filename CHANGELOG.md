@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.56.0 (2026-12-22)
+
 - Radio: list only stations that stream at least 128, 192, 256 or 320 kbps (*Any
   quality* beside the tabs; remembered, and favourites are always shown)
 - Radio: *Countries* picks a country from a list you can type in to narrow (your
