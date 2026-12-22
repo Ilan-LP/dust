@@ -29,6 +29,8 @@ pub enum RadioAction {
     Country(String),
     Play(Track),
     Favourite(Track, bool),
+    /// List only stations of at least this many kbps (0: all).
+    MinBitrate(u16),
 }
 
 pub struct RadioState {
@@ -38,6 +40,8 @@ pub struct RadioState {
     pub query: String,
     pub genre: Option<String>,
     pub country: Option<String>,
+    /// What's typed in the country picker to narrow it.
+    pub country_filter: String,
     /// The list shown (not for Favourites), and what it lists.
     pub list: Load<Vec<Track>>,
     pub listed: Option<browser::Search>,
@@ -54,6 +58,7 @@ impl RadioState {
             query: String::new(),
             genre: None,
             country: None,
+            country_filter: String::new(),
             list: Load::default(),
             listed: None,
             genres: Load::default(),
@@ -119,8 +124,10 @@ impl App {
         }
     }
 
-    /// Show the stations `search` finds (unless they're what's shown, or on their way).
-    fn list_stations(&mut self, search: browser::Search) {
+    /// Show the stations `search` finds, at the bitrate asked for (unless they're
+    /// what's shown, or on their way).
+    fn list_stations(&mut self, mut search: browser::Search) {
+        search.min_bitrate = self.prefs.radio_min_bitrate;
         let shown = self.radio.listed.as_ref() == Some(&search) && (self.radio.list.is_loading() || self.radio.list.ready().is_some());
         if shown {
             return;
@@ -157,6 +164,14 @@ impl App {
             RadioAction::Favourite(station, kept) => {
                 if let Err(e) = self.radio.favourites.set(&station, kept) {
                     self.toasts.error(ctx, e);
+                }
+            }
+            RadioAction::MinBitrate(kbps) => {
+                self.prefs.update(|p| p.radio_min_bitrate = kbps);
+                // List again what's shown; favourites stay as kept.
+                match (self.radio.tab, self.radio.listed.clone()) {
+                    (RadioTab::Found, Some(search)) => self.list_stations(search),
+                    (tab, _) => self.radio_tab(tab),
                 }
             }
         }

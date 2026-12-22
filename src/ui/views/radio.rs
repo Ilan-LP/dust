@@ -14,8 +14,11 @@ use eframe::egui::{self, CornerRadius, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 const ROW: f32 = 58.0;
 const LOGO: f32 = 42.0;
-/// Genre and country chips shown.
+/// Genre chips shown.
 const CHIPS: usize = 40;
+const BITRATE_MENU_WIDTH: f32 = 140.0;
+const COUNTRY_MENU_WIDTH: f32 = 260.0;
+const COUNTRY_MENU_HEIGHT: f32 = 320.0;
 
 impl App {
     pub(in crate::ui) fn radio_page(&mut self, ui: &mut Ui, st: &Status, acts: &mut Actions) {
@@ -27,7 +30,7 @@ impl App {
         ui.add_space(14.0);
         match self.radio.tab {
             RadioTab::Genres => self.genre_chips(ui, acts),
-            RadioTab::Countries => self.country_chips(ui, acts),
+            RadioTab::Countries => self.country_picker(ui, acts),
             _ => {}
         }
         let playing = st.track.as_ref().filter(|t| t.is_radio()).map(|t| t.id.clone());
@@ -73,6 +76,8 @@ impl App {
                 }
             }
             ui.add_space(12.0);
+            self.bitrate_pill(ui, acts);
+            ui.add_space(4.0);
             ui.scope(|ui| {
                 ui.set_max_width(260.0);
                 let (resp, _) = widgets::text_field(ui, &mut self.radio.query, "Find a station", false, None);
@@ -80,6 +85,24 @@ impl App {
                     acts.push(Action::Radio(RadioAction::Search(self.radio.query.clone())));
                 }
             });
+        });
+    }
+
+    /// "Any quality" or "320 kbps+": the least bitrate stations are listed by; a
+    /// click picks another.
+    fn bitrate_pill(&self, ui: &mut Ui, acts: &mut Actions) {
+        let kbps = self.prefs.radio_min_bitrate;
+        let resp = widgets::pill(ui, &bitrate_label(kbps), Some(Icon::Chevrons), false)
+            .on_hover_text("List only stations that stream at least this bitrate (not your favourites)");
+        let p = colors();
+        egui::Popup::menu(&resp).width(BITRATE_MENU_WIDTH).frame(widgets::popover_frame(ui.ctx())).show(|ui| {
+            ui.set_width(BITRATE_MENU_WIDTH);
+            for choice in crate::settings::RADIO_BITRATES {
+                if widgets::menu_row(ui, None, &bitrate_label(choice), None, choice == kbps, p.text).clicked() {
+                    acts.push(Action::Radio(RadioAction::MinBitrate(choice)));
+                    ui.close();
+                }
+            }
         });
     }
 
@@ -94,23 +117,73 @@ impl App {
         ui.add_space(14.0);
     }
 
-    fn country_chips(&self, ui: &mut Ui, acts: &mut Actions) {
+    /// The country picked, as a button; a click opens every country (this
+    /// computer's first, then by name) with a field to narrow them.
+    fn country_picker(&mut self, ui: &mut Ui, acts: &mut Actions) {
         let Some(countries) = self.radio.countries.ready() else {
             widgets::load_state(ui, self.radio.countries.is_loading(), self.radio.countries.error(), None);
             return;
         };
-        // This computer's country first, then those with the most stations.
-        let home = crate::ui::radio::home_country();
-        let mut shown: Vec<(&str, &str)> = countries.iter().map(|(code, name)| (code.as_str(), name.as_str())).collect();
-        if let Some(at) = home.as_deref().and_then(|h| shown.iter().position(|(code, _)| *code == h)) {
-            let home = shown.remove(at);
-            shown.insert(0, home);
+        let picked = self.radio.country.as_deref();
+        let label = picked
+            .and_then(|code| countries.iter().find(|(c, _)| c == code))
+            .map_or("Pick a country", |(_, name)| name.as_str())
+            .to_string();
+        let resp = widgets::pill(ui, &label, Some(Icon::Chevrons), false);
+        if resp.clicked() {
+            self.radio.country_filter.clear();
         }
-        chips(ui, shown.into_iter().take(CHIPS), self.radio.country.as_deref(), |code| {
-            acts.push(Action::Radio(RadioAction::Country(code.to_string())));
-        });
+        let home = crate::ui::radio::home_country();
+        let shown = countries_shown(countries, home.as_deref(), &self.radio.country_filter);
+        let p = colors();
+        let filter = &mut self.radio.country_filter;
+        egui::Popup::menu(&resp)
+            .width(COUNTRY_MENU_WIDTH)
+            .frame(widgets::popover_frame(ui.ctx()))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(COUNTRY_MENU_WIDTH);
+                let (field, _) = widgets::text_field(ui, filter, "Find a country", false, None);
+                if resp.clicked() {
+                    field.request_focus();
+                }
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.add_space(6.0);
+                if shown.is_empty() {
+                    ui.label(egui::RichText::new("No such country").color(p.dim));
+                }
+                let mut chosen = enter.then(|| shown.first().map(|(code, _)| code.to_string())).flatten();
+                egui::ScrollArea::vertical().max_height(COUNTRY_MENU_HEIGHT).show(ui, |ui| {
+                    for (code, name) in &shown {
+                        if widgets::menu_row(ui, None, name, None, picked == Some(*code), p.text).clicked() {
+                            chosen = Some(code.to_string());
+                        }
+                    }
+                });
+                if let Some(code) = chosen {
+                    acts.push(Action::Radio(RadioAction::Country(code)));
+                    ui.close();
+                }
+            });
         ui.add_space(14.0);
     }
+}
+
+/// The countries offered: those whose name has `filter` in it, `home` first, the
+/// rest by name.
+fn countries_shown<'a>(countries: &'a [(String, String)], home: Option<&str>, filter: &str) -> Vec<(&'a str, &'a str)> {
+    let filter = filter.trim().to_lowercase();
+    let mut shown: Vec<(&str, &str)> = countries
+        .iter()
+        .map(|(code, name)| (code.as_str(), name.as_str()))
+        .filter(|(_, name)| filter.is_empty() || name.to_lowercase().contains(&filter))
+        .collect();
+    shown.sort_by_key(|(code, name)| (Some(*code) != home, name.to_lowercase()));
+    shown
+}
+
+fn bitrate_label(kbps: u16) -> String {
+    if kbps == 0 { "Any quality".into() } else { format!("{kbps} kbps+") }
 }
 
 /// Chips (id, label) that wrap; the one picked is lit.
@@ -186,4 +259,19 @@ fn station_row(
             ui.close();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn countries_are_offered_home_first_then_by_name() {
+        let countries: Vec<(String, String)> =
+            [("US", "United States"), ("HR", "Croatia"), ("DE", "Germany"), ("AT", "Austria")].map(|(c, n)| (c.into(), n.into())).to_vec();
+        let codes = |home, filter| countries_shown(&countries, home, filter).into_iter().map(|(c, _)| c).collect::<Vec<_>>();
+        assert_eq!(codes(Some("HR"), ""), ["HR", "AT", "DE", "US"]);
+        assert_eq!(codes(None, ""), ["AT", "HR", "DE", "US"]);
+        assert_eq!(codes(Some("HR"), " ger"), ["DE"], "narrowed by what's typed, any case");
+    }
 }

@@ -66,6 +66,8 @@ pub struct Search {
     pub tag: String,
     /// Two-letter code.
     pub country: String,
+    /// The least bitrate, kbps; 0 for any (stations that don't say theirs too).
+    pub min_bitrate: u16,
 }
 
 /// Stations matching `search`, the most played first.
@@ -82,7 +84,12 @@ pub fn stations(search: &Search) -> Result<Vec<Track>, String> {
     if !search.country.is_empty() {
         query.push(("countrycode", &search.country));
     }
-    Ok(parse_stations(&get("/json/stations/search", &query)?))
+    let min_bitrate = search.min_bitrate.to_string();
+    if search.min_bitrate > 0 {
+        query.push(("bitrateMin", &min_bitrate));
+    }
+    let stations = parse_stations(&get("/json/stations/search", &query)?);
+    Ok(at_least(stations, search.min_bitrate))
 }
 
 /// The genres with the most stations. Stations tag themselves with places and
@@ -147,11 +154,51 @@ pub fn countries() -> Result<Vec<(String, String)>, String> {
     Ok(v.as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|c| Some((c["iso_3166_1"].as_str()?.to_string(), c["name"].as_str()?.to_string())))
+                .filter_map(|c| Some((c["iso_3166_1"].as_str()?.to_string(), country_name(c["name"].as_str()?))))
                 .filter(|(code, _)| code.len() == 2)
                 .collect()
         })
         .unwrap_or_default())
+}
+
+/// Official names as the directory has them, said the usual way.
+const COUNTRY_NAMES: [(&str, &str); 18] = [
+    ("United States Of America", "United States"),
+    ("United Kingdom Of Great Britain And Northern Ireland", "United Kingdom"),
+    ("Russian Federation", "Russia"),
+    ("Bolivarian Republic Of Venezuela", "Venezuela"),
+    ("Plurinational State Of Bolivia", "Bolivia"),
+    ("Islamic Republic Of Iran", "Iran"),
+    ("Republic Of Korea", "South Korea"),
+    ("Democratic Peoples Republic Of Korea", "North Korea"),
+    ("Democratic Republic Of The Congo", "DR Congo"),
+    ("Republic Of North Macedonia", "North Macedonia"),
+    ("State Of Palestine", "Palestine"),
+    ("Holy See", "Vatican City"),
+    ("Republic Of Moldova", "Moldova"),
+    ("United Republic Of Tanzania", "Tanzania"),
+    ("Syrian Arab Republic", "Syria"),
+    ("Lao Peoples Democratic Republic", "Laos"),
+    ("Viet Nam", "Vietnam"),
+    ("Taiwan, Republic Of China", "Taiwan"),
+];
+
+/// A country's name without "The" in front, shortened when it's an official
+/// mouthful, and with "of", "and" and "the" in lower case inside it.
+fn country_name(name: &str) -> String {
+    let name = name.trim();
+    let name = name.strip_prefix("The ").unwrap_or(name);
+    if let Some((_, short)) = COUNTRY_NAMES.iter().find(|(long, _)| long.eq_ignore_ascii_case(name)) {
+        return short.to_string();
+    }
+    name.split(' ')
+        .enumerate()
+        .map(|(i, word)| match word {
+            "Of" | "And" | "The" if i > 0 => word.to_lowercase(),
+            _ => word.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Tell the directory a station was played; in the background, nothing if it fails.
@@ -162,6 +209,15 @@ pub fn click(uuid: &str) {
             log_debug!("radio: click not counted: {e}");
         }
     });
+}
+
+/// The `stations` streaming at least `kbps` (all when 0); the directory is asked
+/// for those already, this makes sure.
+fn at_least(stations: Vec<Track>, kbps: u16) -> Vec<Track> {
+    if kbps == 0 {
+        return stations;
+    }
+    stations.into_iter().filter(|t| t.station().is_some_and(|s| s.bitrate >= u32::from(kbps))).collect()
 }
 
 /// Stations dust can play, as tracks.
@@ -205,6 +261,17 @@ mod tests {
     }
 
     #[test]
+    fn countries_are_named_the_usual_way() {
+        assert_eq!(country_name("The United States Of America"), "United States");
+        assert_eq!(country_name("The United Kingdom Of Great Britain And Northern Ireland"), "United Kingdom");
+        assert_eq!(country_name("The Netherlands"), "Netherlands");
+        assert_eq!(country_name("Bosnia And Herzegovina"), "Bosnia and Herzegovina");
+        assert_eq!(country_name("The Republic Of Korea"), "South Korea");
+        assert_eq!(country_name("Saint Vincent And The Grenadines"), "Saint Vincent and the Grenadines");
+        assert_eq!(country_name("Croatia"), "Croatia");
+    }
+
+    #[test]
     fn stations_dust_can_play_are_kept() {
         let v = json!([
             {"stationuuid": "a1", "name": " Jazz FM ", "url": "http://x/pls", "url_resolved": "http://x/live", "homepage": "https://jazz",
@@ -223,6 +290,18 @@ mod tests {
         assert_eq!(tracks[0].art.as_ref().unwrap().as_str(), "radio:https://jazz/logo.png");
         assert_eq!(tracks[1].station().unwrap().url, "http://w/live", "the url as given when there's no resolved one");
     }
+
+    #[test]
+    fn stations_below_the_least_bitrate_are_left_out() {
+        let v = json!([
+            {"stationuuid": "a", "name": "Low", "url": "http://a", "codec": "MP3", "bitrate": 128},
+            {"stationuuid": "b", "name": "High", "url": "http://b", "codec": "MP3", "bitrate": 320},
+            {"stationuuid": "c", "name": "Unknown", "url": "http://c", "codec": "AAC", "bitrate": 0}
+        ]);
+        let names = |kbps| at_least(parse_stations(&v), kbps).into_iter().map(|t| t.title).collect::<Vec<_>>();
+        assert_eq!(names(0), ["Low", "High", "Unknown"]);
+        assert_eq!(names(320), ["High"], "a station that doesn't say its bitrate isn't known to be good");
+    }
 }
 
 /// Live: `cargo test radio::browser::live -- --ignored --nocapture`.
@@ -237,6 +316,8 @@ mod live {
         let jazz = stations(&Search { tag: "jazz".into(), ..Default::default() }).unwrap();
         let croatia = stations(&Search { country: "HR".into(), ..Default::default() }).unwrap();
         let found = stations(&Search { name: "paradise".into(), ..Default::default() }).unwrap();
+        let best = stations(&Search { min_bitrate: 320, ..Default::default() }).unwrap();
+        assert!(!best.is_empty() && best.iter().all(|t| t.station().unwrap().bitrate >= 320));
         let (tags, countries) = (tags().unwrap(), countries().unwrap());
         eprintln!(
             "popular {} (first {:?}), jazz {}, HR {}, 'paradise' {}",
