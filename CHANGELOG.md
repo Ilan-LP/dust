@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Pick the accent colour (Settings → *General* → *Accent*): lime, mint, sky, violet, rose
+  or amber, each tuned for the dark and the light theme, or *from the cover*: the colour
+  of the cover playing, made bright or deep enough to read. The phone remote's and party
+  guests' pages follow it
+- Size (Settings → *General*): draw text and controls at 90–130%. ⌘+ and ⌘− (⌘0 back to
+  100%) do the same, and the size is now remembered
+
 ## 0.56.0 (2026-12-22)
 
 - Radio: list only stations that stream at least 128, 192, 256 or 320 kbps (*Any
