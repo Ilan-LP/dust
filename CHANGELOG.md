@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.59.0 (2026-12-23)
+
 - Alarm (Settings → *General*, or "Alarm on" in ⌘K): at a time on the days you pick,
   play Flow, a favourite radio station or a playlist, the volume coming up from nothing
   over 1–15 minutes. Not over music already playing; dust has to be open and the
