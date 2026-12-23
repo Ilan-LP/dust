@@ -82,7 +82,8 @@ You can use dust with only one of them: the login screen offers *Log in with Dee
   Deezer's. Settings → *Account* → *Not played* lists them, with *Play again* for each
 - **Phone remote:** turn it on in Settings → *Devices* → *Phone remote* and scan the QR code: the
   phone's browser shows what's playing and controls dust on the same network (play,
-  skip, seek, volume, up next, the speaker, Flow and its moods, like and don't play).
+  skip, seek, volume, up next, the speaker, Flow and its moods, your favourite radio
+  stations, like and don't play; on a station, the heart loves the song it plays).
   No app to install; add the page to the home screen. Only phones that scanned the
   code get in (it's kept in a cookie), and *Lock out phones* makes a new code. The
   page is plain HTTP, so use it on a network you trust (at home, not on open Wi-Fi)
@@ -127,6 +128,11 @@ You can use dust with only one of them: the login screen offers *Log in with Dee
   to an hour the music fades out over 30 seconds and pauses (your volume is back for
   the next play), or it stops at the end of the track, the album (after its last track
   in the queue) or the queue (even on repeat); the next track waits for play
+- **Alarm:** Settings → *General* → *Alarm* (or "Alarm on" in `⌘K`): at a time, on the
+  days you pick, dust plays Flow, a favourite radio station or a playlist, the volume
+  coming up from nothing over 1 to 15 minutes (turn it yourself and it stays there).
+  It doesn't go off over music already playing. dust has to be open and the computer
+  awake; one that slept through it goes off on waking, up to 15 minutes late
 - **Gapless and crossfade:** tracks follow each other without a gap (the silence
   encoders add at the start and end is cut). Settings → *Sound* sets a crossfade of up
   to 12 seconds, each track blending into the next; never between tracks of the same
@@ -155,7 +161,8 @@ You can use dust with only one of them: the login screen offers *Log in with Dee
 - **Command palette:** `⌘K` (Ctrl+K elsewhere, or *Commands…* in the account menu):
   type to go to a page, a playlist or an artist you listen to, or to do something:
   like, add to a playlist or save the track playing to the Crate, play Flow by mood or
-  genre, shuffle, repeat, a sleep timer. `↑` `↓` and Enter; the last row searches for
+  genre, play a favourite radio station, love the song a station plays, shuffle,
+  repeat, a sleep timer. `↑` `↓` and Enter; the last row searches for
   what you typed
 - **Toasts:** what happened off the page (a track that can't be played, a playlist
   change, a like or follow) shows briefly in the bottom right corner
@@ -429,7 +436,7 @@ Click your name at the bottom of the sidebar (or `⌘,`). Settings has a search 
 (it finds a setting by its name or other words for it: "eq", "scrobble", "speaker") and
 a list of sections on the left:
 
-- **General:** appearance (System, Dark or Light), the accent colour, the size of text and controls, and track notifications
+- **General:** appearance (System, Dark or Light), the accent colour, the size of text and controls, track notifications and the alarm
 - **Account:** who's logged in where (with *Switch profile* and log out), streaming
   quality (Deezer: MP3 128, MP3 320 or FLAC), listening reports: *Share listening with
   Deezer* (history, Flow and Last.fm scrobbling) or *Report plays to the server*, for
