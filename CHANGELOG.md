@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.57.0 (2026-12-23)
+
 - Pick the accent colour (Settings → *General* → *Accent*): lime, mint, sky, violet, rose
   or amber, each tuned for the dark and the light theme, or *from the cover*: the colour
   of the cover playing, made bright or deep enough to read. The phone remote's and party
