@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.58.0 (2026-12-23)
+
 - Radio: keep a song you hear. Each song a station names is looked up in the source in
   use, and a heart shows by it in the player bar (dim while looking, faint when not
   found). Found, one click loves it and saves it to the Crate with the station it was
