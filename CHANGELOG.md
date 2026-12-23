@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.60.0 (2026-12-23)
+
 - Updates: a newer release that comes out while one is waiting for a restart
   replaces it, so the restart lands on the latest; checks every 6 hours count the
   time the computer slept
