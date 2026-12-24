@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.61.0 (2026-12-24)
+
 - Deezer: MP3s you uploaded yourself show up in Loved tracks and playlists, and play
   ([#64](https://github.com/domknez/dust/issues/64))
 
