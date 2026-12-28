@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Playback: when the network drops, dust keeps trying the track for a minute and plays
+  on from where it was once the network is back, instead of stopping until you press
+  play. Pausing or picking another track ends the wait
+
 ## 0.63.0 (2026-12-28)
 
 - macOS: menus at the top of the screen (File, Edit, View, Playback and Window; before,
