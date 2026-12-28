@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.63.0 (2026-12-28)
+
 - macOS: menus at the top of the screen (File, Edit, View, Playback and Window; before,
   only dust's own was there), with Settings and *Check for Updates…* where Mac apps keep
   them. `⌃⌘F` makes the window full screen (it went to the search field), `⌘M` minimizes
