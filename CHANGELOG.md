@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.66.0 (2026-12-30)
+
 - Sync: when the sync folder was away as dust started, saving something to the Crate
   no longer wipes what this computer had saved there before; what's saved while it's
   away is kept if dust quits before it's back, and no daily backup is made of a Crate
