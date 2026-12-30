@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.67.0 (2026-12-30)
+
 - Windows: an installer, `dust-…-windows-x64-setup.exe`. The zip stays, for a copy that
   needs no installing
 - Windows: dust draws its own title bar, in place of the system's
