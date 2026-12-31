@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.68.0 (2026-12-31)
+
 - Player bar: a long speaker name or a narrow window no longer pushes the buttons on the
   right over the track's length. The name is cut short to fit, the whole of it on hover
 
