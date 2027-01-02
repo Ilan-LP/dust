@@ -289,7 +289,11 @@ pub fn clean_up() {
     }
 }
 
-/// Start the new version once this process has exited. Call just before quitting.
+/// Given to the new version by [`relaunch`]: wait for the old one first.
+pub const RELAUNCHED_ARG: &str = "--relaunched";
+
+/// Start the new version once this process has exited, so that it finds the queue and
+/// the settings as this one leaves them. Call just before quitting.
 pub fn relaunch(restart: &Restart) {
     let path = &restart.0;
     let spawned = if cfg!(target_os = "macos") {
@@ -297,11 +301,19 @@ pub fn relaunch(restart: &Restart) {
         let script = format!("while kill -0 {} 2>/dev/null; do sleep 0.2; done; open \"$0\"", std::process::id());
         std::process::Command::new("/bin/sh").arg("-c").arg(script).arg(path).spawn()
     } else {
-        std::process::Command::new(path).spawn()
+        std::process::Command::new(path).arg(RELAUNCHED_ARG).stdin(std::process::Stdio::piped()).spawn()
     };
-    if let Err(e) = spawned {
-        log_warn!("update: relaunch failed: {e}");
+    match spawned {
+        // Left open: the system closes it when this process is gone (`wait_for_old`).
+        Ok(mut new) => std::mem::forget(new.stdin.take()),
+        Err(e) => log_warn!("update: relaunch failed: {e}"),
     }
+}
+
+/// Started by [`relaunch`]: wait until the old version, which holds the other end of
+/// this one's input, has exited.
+pub fn wait_for_old() {
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
 }
 
 fn run(program: &str, args: &[&str]) -> Result<(), String> {

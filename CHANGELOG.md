@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows and Linux: after *Restart to update*, the new version waits until the old one
+  has closed, so it opens with the queue and the position you left
+
 ## 0.68.0 (2026-12-31)
 
 - Player bar: a long speaker name or a narrow window no longer pushes the buttons on the
