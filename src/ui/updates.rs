@@ -14,7 +14,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, SystemTime};
 
+/// Lines of what's new shown on hover over the sidebar button; Settings has them all.
+const HOVER_LINES: usize = 12;
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// After a check or download that failed; twice as long after each one more.
+const RETRY: Duration = Duration::from_secs(5 * 60);
 /// Let startup traffic (login, home page, covers) go first.
 const FIRST_CHECK: Duration = Duration::from_secs(5);
 
@@ -43,16 +47,36 @@ pub struct Updates {
     checked: bool,
     /// Wall-clock time: `Instant` doesn't move while macOS sleeps.
     next_check: SystemTime,
-    /// Why the last check or download failed, for the account menu.
+    /// Checks and downloads that failed since one went well.
+    failures: u32,
+    /// What failed last, a check or a download, and why, for Settings.
     last_error: Option<String>,
 }
 
 impl Updates {
     pub fn new(auto: bool) -> Self {
-        Self { auto, state: State::UpToDate, checking: None, checked: false, next_check: SystemTime::now() + FIRST_CHECK, last_error: None }
+        Self {
+            auto,
+            state: State::UpToDate,
+            checking: None,
+            checked: false,
+            next_check: SystemTime::now() + FIRST_CHECK,
+            failures: 0,
+            last_error: None,
+        }
     }
 
-    /// One line for the account menu.
+    /// What's new in the update found, for Settings ("" when there is none).
+    pub fn notes(&self) -> &str {
+        match &self.state {
+            State::UpToDate => "",
+            State::Downloading { release, .. } | State::Ready(release, _) | State::Manual(release) | State::Failed(release, _) => {
+                &release.notes
+            }
+        }
+    }
+
+    /// One line for Settings.
     pub fn status(&self) -> String {
         let current = update::CURRENT;
         match &self.state {
@@ -62,9 +86,10 @@ impl Updates {
                 format!("Downloading dust {}… {}%", release.version, progress.load(Ordering::Relaxed) / 10)
             }
             State::Ready(release, _) => format!("dust {} is ready to install", release.version),
-            State::Manual(release) | State::Failed(release, _) => format!("dust {} is available", release.version),
+            State::Manual(release) => format!("dust {} is available", release.version),
+            State::Failed(release, e) => format!("Couldn't install dust {}: {e}", release.version),
             State::UpToDate => match &self.last_error {
-                Some(_) => "Couldn't check for updates".into(),
+                Some(e) => e.clone(),
                 None if self.checked => format!("dust {current} is the latest version"),
                 None => format!("You have dust {current}"),
             },
@@ -97,20 +122,25 @@ impl Updates {
         if self.auto && SystemTime::now() >= self.next_check {
             self.check_now(ctx);
         }
-        if self.auto {
-            ctx.request_repaint_after(self.next_check.duration_since(SystemTime::now()).unwrap_or_default());
-        }
         if let Some(rx) = &self.checking {
             match rx.try_recv() {
                 Ok(result) => {
                     self.checking = None;
                     self.checked = true;
                     match result {
-                        Ok(Some(release)) => self.found(ctx, release),
-                        Ok(None) => self.last_error = None,
+                        Ok(release) => {
+                            self.last_error = None;
+                            if let Some(release) = release {
+                                self.found(ctx, release);
+                            }
+                            // A download that starts now may still fail.
+                            if !matches!(self.state, State::Downloading { .. }) {
+                                self.failures = 0;
+                            }
+                        }
                         Err(e) => {
                             log_debug!("update check failed: {e}");
-                            self.last_error = Some(e);
+                            self.failed(format!("Couldn't check for updates: {e}"));
                         }
                     }
                 }
@@ -123,23 +153,35 @@ impl Updates {
             match done.try_recv() {
                 Ok(Ok(staged)) => {
                     log_info!("update: {} staged, waiting for a restart", staged.version);
+                    self.failures = 0;
                     self.state = State::Ready(release.clone(), staged);
                 }
                 // Quietly try again at the next check.
                 Ok(Err(e)) => {
                     log_warn!("update download failed: {e}");
-                    self.last_error = Some(e);
+                    let error = format!("Couldn't download dust {}: {e}", release.version);
+                    self.failed(error);
                     self.state = State::UpToDate;
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => self.state = State::UpToDate,
             }
         }
+        // Last: a failure just above brings the next check forward.
+        if self.auto {
+            ctx.request_repaint_after(self.next_check.duration_since(SystemTime::now()).unwrap_or_default());
+        }
+    }
+
+    /// A check or download failed (no network yet, say): try again sooner than usual.
+    fn failed(&mut self, error: String) {
+        self.next_check = SystemTime::now() + retry_after(self.failures);
+        self.failures += 1;
+        self.last_error = Some(error);
     }
 
     /// A newer release exists: download it in the background, or offer its page.
     fn found(&mut self, ctx: &egui::Context, release: Release) {
-        self.last_error = None;
         if self.offered().is_some_and(|v| !update::is_newer(&release.version, v)) {
             return;
         }
@@ -159,11 +201,12 @@ impl Updates {
         self.state = State::Downloading { release, progress, done };
     }
 
-    /// The version the sidebar offers (staged, or to install by hand), if any.
+    /// The version the sidebar offers (staged, or to install by hand), if any. Not one
+    /// that failed to install: the next check tries it again.
     fn offered(&self) -> Option<&str> {
         match &self.state {
-            State::Ready(release, _) | State::Manual(release) | State::Failed(release, _) => Some(&release.version),
-            State::UpToDate | State::Downloading { .. } => None,
+            State::Ready(release, _) | State::Manual(release) => Some(&release.version),
+            State::UpToDate | State::Downloading { .. } | State::Failed(..) => None,
         }
     }
 
@@ -178,11 +221,12 @@ impl Updates {
                     self.state = State::Failed(release, e);
                 }
             },
-            State::Manual(release) | State::Failed(release, _) => {
-                ctx.open_url(egui::OpenUrl::new_tab(&release.page));
-                self.state = State::Manual(release);
+            other => {
+                if let State::Manual(release) | State::Failed(release, _) = &other {
+                    ctx.open_url(egui::OpenUrl::new_tab(&release.page));
+                }
+                self.state = other;
             }
-            other => self.state = other,
         }
         None
     }
@@ -196,6 +240,11 @@ impl Updates {
             }
         }
     }
+}
+
+/// How long to wait after a failure that came after `failures` others.
+fn retry_after(failures: u32) -> Duration {
+    RETRY.saturating_mul(2u32.saturating_pow(failures)).min(INTERVAL)
 }
 
 // ---------------------------------------------------------------- sidebar button
@@ -237,7 +286,19 @@ impl App {
         let icon_rect = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(14.0));
         icons::paint(ui.painter(), icon_rect, icon, color);
         text_left(ui.painter(), pos2(rect.left() + 38.0, rect.center().y), &label, ty::ITEM.strong(), color, rect.width() - 46.0);
-        if resp.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let resp = resp.on_hover_ui(|ui| {
+            ui.label(hint);
+            let notes = self.updates.notes();
+            if !notes.is_empty() {
+                let mut shown = notes.lines().take(HOVER_LINES).collect::<Vec<_>>().join("\n");
+                if notes.lines().count() > HOVER_LINES {
+                    shown += "\n… more in Settings → About";
+                }
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(shown).font(ty::SMALL.font()).color(p.dim));
+            }
+        });
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             acts.push(Action::InstallUpdate);
         }
     }
@@ -249,5 +310,68 @@ impl App {
             update::relaunch(&restart);
             self.quit(ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(version: &str) -> Release {
+        let mut release = Release::default();
+        release.version = version.into();
+        release
+    }
+
+    /// As if a check had just come back with `result`.
+    fn checked(updates: &mut Updates, result: Result<Option<Release>, String>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(result).unwrap();
+        updates.checking = Some(rx);
+        updates.next_check = SystemTime::now() + INTERVAL;
+        updates.poll(&egui::Context::default());
+    }
+
+    /// Minutes until the next check, rounded.
+    fn wait(updates: &Updates) -> u64 {
+        (updates.next_check.duration_since(SystemTime::now()).unwrap().as_secs() + 30) / 60
+    }
+
+    #[test]
+    fn a_failed_check_is_tried_again_soon_then_less_and_less() {
+        let mut updates = Updates::new(true);
+        for minutes in [5, 10, 20, 40, 80, 160, 320, 360, 360] {
+            checked(&mut updates, Err("no network".into()));
+            assert_eq!(wait(&updates), minutes);
+        }
+        checked(&mut updates, Ok(None));
+        assert_eq!(wait(&updates), 360);
+        checked(&mut updates, Err("no network".into()));
+        assert_eq!(wait(&updates), 5, "from the start again");
+        assert_eq!(retry_after(u32::MAX), INTERVAL);
+    }
+
+    #[test]
+    fn an_update_that_failed_to_install_is_tried_again() {
+        // Without files to install from, so it ends as one to install by hand.
+        let release = release("99.0.0");
+        let mut updates = Updates::new(true);
+        updates.state = State::Failed(release.clone(), "read-only".into());
+        assert_eq!(updates.status(), "Couldn't install dust 99.0.0: read-only");
+        checked(&mut updates, Ok(Some(release)));
+        assert!(matches!(updates.state, State::Manual(_)));
+    }
+
+    #[test]
+    fn a_failed_download_says_so() {
+        let (tx, done) = std::sync::mpsc::channel();
+        tx.send(Err("timed out".into())).unwrap();
+        let release = release("99.0.0");
+        let mut updates = Updates::new(true);
+        updates.next_check = SystemTime::now() + INTERVAL;
+        updates.state = State::Downloading { release, progress: Arc::default(), done };
+        updates.poll(&egui::Context::default());
+        assert_eq!(updates.status(), "Couldn't download dust 99.0.0: timed out");
+        assert_eq!(wait(&updates), 5);
     }
 }

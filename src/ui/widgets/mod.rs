@@ -31,5 +31,5 @@ pub use menu::{
 };
 pub use named::{all_said, button_named, choice_named, pressed_by_reader, slider_named};
 pub use nav::sidebar_item;
-pub use text::{SUBTITLE_BELOW, TITLE_ABOVE, TextLine, artist_links, text_left, text_link, track_details, two_lines};
+pub use text::{SUBTITLE_BELOW, TITLE_ABOVE, TextLine, artist_links, line, text_left, text_link, track_details, two_lines};
 pub use track_table::{Columns, RowMenu, Table, column_captions, track_rows};

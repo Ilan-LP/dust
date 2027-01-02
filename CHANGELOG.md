@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- What's new in an update shows before you install it: on hover over the sidebar's update
+  button, and whole in Settings → About, with every version since yours
+- Windows and Linux: after *Restart to update*, the new version waits until the old one
+  has closed, so it opens with the queue and the position you left
+- A check for updates or a download that fails (no network yet as dust starts, say) is
+  tried again after 5 minutes, then less and less often, instead of 6 hours later
+- Settings → About says whether the check, the download or the install of an update
+  failed, and why. An update that failed to install is tried again at the next check
+
 ## 0.68.0 (2026-12-31)
 
 - Player bar: a long speaker name or a narrow window no longer pushes the buttons on the

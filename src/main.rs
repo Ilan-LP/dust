@@ -41,6 +41,9 @@ fn main() -> eframe::Result {
     if install::INSTALLER {
         return ui::setup::install();
     }
+    if std::env::args().nth(1).as_deref() == Some(update::RELAUNCHED_ARG) {
+        update::wait_for_old();
+    }
     match cli::Command::parse(std::env::args().skip(1)) {
         Some(command) => {
             command.run();

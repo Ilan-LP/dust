@@ -19,13 +19,17 @@ use std::time::Duration;
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const LATEST: &str = "https://api.github.com/repos/domknez/dust/releases/latest";
+const CHANGELOG: &str = "https://api.github.com/repos/domknez/dust/contents/CHANGELOG.md";
 const SUMS: &str = "SHA256SUMS.txt";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Release {
     pub version: String,
     /// The release page, for manual installs.
     pub page: String,
+    /// What's new since this build, a line for each change under each version
+    /// ("" when the changelog can't be read).
+    pub notes: String,
     assets: Vec<(String, String)>,
 }
 
@@ -97,8 +101,51 @@ pub fn check() -> Result<Option<Release>, String> {
         })
         .unwrap_or_default();
     let page = reply["html_url"].as_str().unwrap_or_default().to_string();
-    let release = Release { version, page, assets };
-    Ok(is_newer(&release.version, CURRENT).then_some(release))
+    if !is_newer(&version, CURRENT) {
+        return Ok(None);
+    }
+    let notes = changelog(&version).map(|text| notes(&text, CURRENT)).unwrap_or_else(|e| {
+        log_debug!("update: no changelog: {e}");
+        String::new()
+    });
+    Ok(Some(Release { version, page, notes, assets }))
+}
+
+/// The changelog as of `version`.
+fn changelog(version: &str) -> Result<String, ureq::Error> {
+    agent(Some(Duration::from_secs(20)))
+        .get(CHANGELOG)
+        .query("ref", format!("v{version}"))
+        .header("Accept", "application/vnd.github.raw+json")
+        .call()?
+        .into_body()
+        .read_to_string()
+}
+
+/// The `changelog`'s entries for the versions newer than `since`, as plain text.
+fn notes(changelog: &str, since: &str) -> String {
+    let mut notes = String::new();
+    let mut wanted = false;
+    for line in changelog.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            // "0.68.0 (2026-12-31)"; "Unreleased" is no version, so never newer.
+            let version = heading.split(' ').next().unwrap_or_default();
+            wanted = is_newer(version, since);
+            if wanted {
+                notes += if notes.is_empty() { "" } else { "\n\n" };
+                notes += version;
+            }
+        } else if !wanted || line.trim().is_empty() {
+        } else if let Some(entry) = line.strip_prefix("- ") {
+            notes += "\n• ";
+            notes += entry;
+        } else {
+            // An entry goes on.
+            notes += " ";
+            notes += line.trim();
+        }
+    }
+    notes.replace(['`', '*'], "")
 }
 
 /// Whether [`install`] can replace this copy with `release` (otherwise: open the page).
@@ -289,7 +336,11 @@ pub fn clean_up() {
     }
 }
 
-/// Start the new version once this process has exited. Call just before quitting.
+/// Given to the new version by [`relaunch`]: wait for the old one first.
+pub const RELAUNCHED_ARG: &str = "--relaunched";
+
+/// Start the new version once this process has exited, so that it finds the queue and
+/// the settings as this one leaves them. Call just before quitting.
 pub fn relaunch(restart: &Restart) {
     let path = &restart.0;
     let spawned = if cfg!(target_os = "macos") {
@@ -297,11 +348,19 @@ pub fn relaunch(restart: &Restart) {
         let script = format!("while kill -0 {} 2>/dev/null; do sleep 0.2; done; open \"$0\"", std::process::id());
         std::process::Command::new("/bin/sh").arg("-c").arg(script).arg(path).spawn()
     } else {
-        std::process::Command::new(path).spawn()
+        std::process::Command::new(path).arg(RELAUNCHED_ARG).stdin(std::process::Stdio::piped()).spawn()
     };
-    if let Err(e) = spawned {
-        log_warn!("update: relaunch failed: {e}");
+    match spawned {
+        // Left open: the system closes it when this process is gone (`wait_for_old`).
+        Ok(mut new) => std::mem::forget(new.stdin.take()),
+        Err(e) => log_warn!("update: relaunch failed: {e}"),
     }
+}
+
+/// Started by [`relaunch`]: wait until the old version, which holds the other end of
+/// this one's input, has exited.
+pub fn wait_for_old() {
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
 }
 
 fn run(program: &str, args: &[&str]) -> Result<(), String> {
@@ -350,10 +409,19 @@ mod tests {
     }
 
     #[test]
+    fn notes_are_what_is_newer() {
+        let changelog = "# Changelog\n\n## Unreleased\n\n- Not out\n\n## 0.3.0 (2027-01-02)\n\n- A `long`\n  entry\n- *Another*\n\n\
+                         ## 0.2.1 (2027-01-01)\n\n- Small\n\n## 0.2.0 (2026-12-31)\n\n- Old\n";
+        assert_eq!(notes(changelog, "0.2.0"), "0.3.0\n• A long entry\n• Another\n\n0.2.1\n• Small");
+        assert_eq!(notes(changelog, "0.3.0"), "");
+    }
+
+    #[test]
     fn package_per_platform() {
         let release = Release {
             version: "0.3.0".into(),
             page: String::new(),
+            notes: String::new(),
             assets: vec![("dust-0.3.0-macos.dmg".into(), "u1".into()), ("dust-0.3.0-windows-x64.exe".into(), "u2".into())],
         };
         if cfg!(target_os = "macos") {
