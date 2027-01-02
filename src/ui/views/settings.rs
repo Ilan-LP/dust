@@ -879,15 +879,19 @@ fn version_pill(ui: &mut Ui, text: &str) {
 }
 
 /// A row with an icon, two lines and a button at the right end; whether the
-/// button was clicked.
+/// button was clicked. A second line too long to fit shows whole on hover.
 fn action_row(ui: &mut Ui, icon: Icon, title: &str, sub: &str, button: &str) -> bool {
     let p = colors();
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
     icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0)), icon, p.accent);
     let x = rect.left() + 38.0;
+    let width = rect.width() - 160.0;
+    if widgets::line(ui.painter(), sub, ty::SMALL, p.dim, width).elided {
+        resp.on_hover_text(sub);
+    }
     let title = widgets::TextLine { text: title, style: ty::ITEM.strong(), color: p.text };
     let sub = widgets::TextLine { text: sub, style: ty::SMALL, color: p.dim };
-    widgets::two_lines(ui.painter(), x, rect.center().y, rect.width() - 160.0, title, sub);
+    widgets::two_lines(ui.painter(), x, rect.center().y, width, title, sub);
     let right = Rect::from_min_max(pos2(rect.right() - 130.0, rect.top()), rect.right_bottom() - vec2(10.0, 0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
         widgets::pill(ui, button, None, false).clicked()

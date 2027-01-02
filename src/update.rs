@@ -21,7 +21,7 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const LATEST: &str = "https://api.github.com/repos/domknez/dust/releases/latest";
 const SUMS: &str = "SHA256SUMS.txt";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Release {
     pub version: String,
     /// The release page, for manual installs.

@@ -47,7 +47,7 @@ pub struct Updates {
     next_check: SystemTime,
     /// Checks and downloads that failed since one went well.
     failures: u32,
-    /// Why the last check or download failed, for the account menu.
+    /// What failed last, a check or a download, and why, for Settings.
     last_error: Option<String>,
 }
 
@@ -64,7 +64,7 @@ impl Updates {
         }
     }
 
-    /// One line for the account menu.
+    /// One line for Settings.
     pub fn status(&self) -> String {
         let current = update::CURRENT;
         match &self.state {
@@ -74,9 +74,10 @@ impl Updates {
                 format!("Downloading dust {}… {}%", release.version, progress.load(Ordering::Relaxed) / 10)
             }
             State::Ready(release, _) => format!("dust {} is ready to install", release.version),
-            State::Manual(release) | State::Failed(release, _) => format!("dust {} is available", release.version),
+            State::Manual(release) => format!("dust {} is available", release.version),
+            State::Failed(release, e) => format!("Couldn't install dust {}: {e}", release.version),
             State::UpToDate => match &self.last_error {
-                Some(_) => "Couldn't check for updates".into(),
+                Some(e) => e.clone(),
                 None if self.checked => format!("dust {current} is the latest version"),
                 None => format!("You have dust {current}"),
             },
@@ -127,7 +128,7 @@ impl Updates {
                         }
                         Err(e) => {
                             log_debug!("update check failed: {e}");
-                            self.failed(e);
+                            self.failed(format!("Couldn't check for updates: {e}"));
                         }
                     }
                 }
@@ -146,7 +147,8 @@ impl Updates {
                 // Quietly try again at the next check.
                 Ok(Err(e)) => {
                     log_warn!("update download failed: {e}");
-                    self.failed(e);
+                    let error = format!("Couldn't download dust {}: {e}", release.version);
+                    self.failed(error);
                     self.state = State::UpToDate;
                 }
                 Err(TryRecvError::Empty) => {}
@@ -187,11 +189,12 @@ impl Updates {
         self.state = State::Downloading { release, progress, done };
     }
 
-    /// The version the sidebar offers (staged, or to install by hand), if any.
+    /// The version the sidebar offers (staged, or to install by hand), if any. Not one
+    /// that failed to install: the next check tries it again.
     fn offered(&self) -> Option<&str> {
         match &self.state {
-            State::Ready(release, _) | State::Manual(release) | State::Failed(release, _) => Some(&release.version),
-            State::UpToDate | State::Downloading { .. } => None,
+            State::Ready(release, _) | State::Manual(release) => Some(&release.version),
+            State::UpToDate | State::Downloading { .. } | State::Failed(..) => None,
         }
     }
 
@@ -206,11 +209,12 @@ impl Updates {
                     self.state = State::Failed(release, e);
                 }
             },
-            State::Manual(release) | State::Failed(release, _) => {
-                ctx.open_url(egui::OpenUrl::new_tab(&release.page));
-                self.state = State::Manual(release);
+            other => {
+                if let State::Manual(release) | State::Failed(release, _) = &other {
+                    ctx.open_url(egui::OpenUrl::new_tab(&release.page));
+                }
+                self.state = other;
             }
-            other => self.state = other,
         }
         None
     }
@@ -289,6 +293,12 @@ impl App {
 mod tests {
     use super::*;
 
+    fn release(version: &str) -> Release {
+        let mut release = Release::default();
+        release.version = version.into();
+        release
+    }
+
     /// As if a check had just come back with `result`.
     fn checked(updates: &mut Updates, result: Result<Option<Release>, String>) {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -315,5 +325,29 @@ mod tests {
         checked(&mut updates, Err("no network".into()));
         assert_eq!(wait(&updates), 5, "from the start again");
         assert_eq!(retry_after(u32::MAX), INTERVAL);
+    }
+
+    #[test]
+    fn an_update_that_failed_to_install_is_tried_again() {
+        // Without files to install from, so it ends as one to install by hand.
+        let release = release("99.0.0");
+        let mut updates = Updates::new(true);
+        updates.state = State::Failed(release.clone(), "read-only".into());
+        assert_eq!(updates.status(), "Couldn't install dust 99.0.0: read-only");
+        checked(&mut updates, Ok(Some(release)));
+        assert!(matches!(updates.state, State::Manual(_)));
+    }
+
+    #[test]
+    fn a_failed_download_says_so() {
+        let (tx, done) = std::sync::mpsc::channel();
+        tx.send(Err("timed out".into())).unwrap();
+        let release = release("99.0.0");
+        let mut updates = Updates::new(true);
+        updates.next_check = SystemTime::now() + INTERVAL;
+        updates.state = State::Downloading { release, progress: Arc::default(), done };
+        updates.poll(&egui::Context::default());
+        assert_eq!(updates.status(), "Couldn't download dust 99.0.0: timed out");
+        assert_eq!(wait(&updates), 5);
     }
 }
