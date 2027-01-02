@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.69.0 (2027-01-02)
+
 - What's new in an update shows before you install it: on hover over the sidebar's update
   button, and whole in Settings → About, with every version since yours
 - Windows and Linux: after *Restart to update*, the new version waits until the old one
