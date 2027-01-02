@@ -12,10 +12,13 @@
   is shorter, its bars no longer run behind the play button, and its moods scroll when
   they don't all fit (the last ones were left out)
 - Settings → About: with an update ready, the button restarts dust to install it, or
-  opens its download page
+  opens its download page, as it also does after an update failed to install
 - Settings: an icon for each setting, and shorter descriptions, none of them cut off.
   The lines that only repeated a title are gone
 - The player bar says when nothing is playing
+
+## 0.69.0 (2027-01-02)
+
 - What's new in an update shows before you install it: on hover over the sidebar's update
   button, and whole in Settings → About, with every version since yours
 - Windows and Linux: after *Restart to update*, the new version waits until the old one
