@@ -15,6 +15,8 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, SystemTime};
 
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// After a check or download that failed; twice as long after each one more.
+const RETRY: Duration = Duration::from_secs(5 * 60);
 /// Let startup traffic (login, home page, covers) go first.
 const FIRST_CHECK: Duration = Duration::from_secs(5);
 
@@ -43,13 +45,23 @@ pub struct Updates {
     checked: bool,
     /// Wall-clock time: `Instant` doesn't move while macOS sleeps.
     next_check: SystemTime,
+    /// Checks and downloads that failed since one went well.
+    failures: u32,
     /// Why the last check or download failed, for the account menu.
     last_error: Option<String>,
 }
 
 impl Updates {
     pub fn new(auto: bool) -> Self {
-        Self { auto, state: State::UpToDate, checking: None, checked: false, next_check: SystemTime::now() + FIRST_CHECK, last_error: None }
+        Self {
+            auto,
+            state: State::UpToDate,
+            checking: None,
+            checked: false,
+            next_check: SystemTime::now() + FIRST_CHECK,
+            failures: 0,
+            last_error: None,
+        }
     }
 
     /// One line for the account menu.
@@ -97,20 +109,25 @@ impl Updates {
         if self.auto && SystemTime::now() >= self.next_check {
             self.check_now(ctx);
         }
-        if self.auto {
-            ctx.request_repaint_after(self.next_check.duration_since(SystemTime::now()).unwrap_or_default());
-        }
         if let Some(rx) = &self.checking {
             match rx.try_recv() {
                 Ok(result) => {
                     self.checking = None;
                     self.checked = true;
                     match result {
-                        Ok(Some(release)) => self.found(ctx, release),
-                        Ok(None) => self.last_error = None,
+                        Ok(release) => {
+                            self.last_error = None;
+                            if let Some(release) = release {
+                                self.found(ctx, release);
+                            }
+                            // A download that starts now may still fail.
+                            if !matches!(self.state, State::Downloading { .. }) {
+                                self.failures = 0;
+                            }
+                        }
                         Err(e) => {
                             log_debug!("update check failed: {e}");
-                            self.last_error = Some(e);
+                            self.failed(e);
                         }
                     }
                 }
@@ -123,23 +140,34 @@ impl Updates {
             match done.try_recv() {
                 Ok(Ok(staged)) => {
                     log_info!("update: {} staged, waiting for a restart", staged.version);
+                    self.failures = 0;
                     self.state = State::Ready(release.clone(), staged);
                 }
                 // Quietly try again at the next check.
                 Ok(Err(e)) => {
                     log_warn!("update download failed: {e}");
-                    self.last_error = Some(e);
+                    self.failed(e);
                     self.state = State::UpToDate;
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => self.state = State::UpToDate,
             }
         }
+        // Last: a failure just above brings the next check forward.
+        if self.auto {
+            ctx.request_repaint_after(self.next_check.duration_since(SystemTime::now()).unwrap_or_default());
+        }
+    }
+
+    /// A check or download failed (no network yet, say): try again sooner than usual.
+    fn failed(&mut self, error: String) {
+        self.next_check = SystemTime::now() + retry_after(self.failures);
+        self.failures += 1;
+        self.last_error = Some(error);
     }
 
     /// A newer release exists: download it in the background, or offer its page.
     fn found(&mut self, ctx: &egui::Context, release: Release) {
-        self.last_error = None;
         if self.offered().is_some_and(|v| !update::is_newer(&release.version, v)) {
             return;
         }
@@ -198,6 +226,11 @@ impl Updates {
     }
 }
 
+/// How long to wait after a failure that came after `failures` others.
+fn retry_after(failures: u32) -> Duration {
+    RETRY.saturating_mul(2u32.saturating_pow(failures)).min(INTERVAL)
+}
+
 // ---------------------------------------------------------------- sidebar button
 
 const BUTTON_HEIGHT: f32 = 36.0;
@@ -249,5 +282,38 @@ impl App {
             update::relaunch(&restart);
             self.quit(ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As if a check had just come back with `result`.
+    fn checked(updates: &mut Updates, result: Result<Option<Release>, String>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(result).unwrap();
+        updates.checking = Some(rx);
+        updates.next_check = SystemTime::now() + INTERVAL;
+        updates.poll(&egui::Context::default());
+    }
+
+    /// Minutes until the next check, rounded.
+    fn wait(updates: &Updates) -> u64 {
+        (updates.next_check.duration_since(SystemTime::now()).unwrap().as_secs() + 30) / 60
+    }
+
+    #[test]
+    fn a_failed_check_is_tried_again_soon_then_less_and_less() {
+        let mut updates = Updates::new(true);
+        for minutes in [5, 10, 20, 40, 80, 160, 320, 360, 360] {
+            checked(&mut updates, Err("no network".into()));
+            assert_eq!(wait(&updates), minutes);
+        }
+        checked(&mut updates, Ok(None));
+        assert_eq!(wait(&updates), 360);
+        checked(&mut updates, Err("no network".into()));
+        assert_eq!(wait(&updates), 5, "from the start again");
+        assert_eq!(retry_after(u32::MAX), INTERVAL);
     }
 }

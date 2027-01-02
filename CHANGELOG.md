@@ -4,6 +4,8 @@
 
 - Windows and Linux: after *Restart to update*, the new version waits until the old one
   has closed, so it opens with the queue and the position you left
+- A check for updates or a download that fails (no network yet as dust starts, say) is
+  tried again after 5 minutes, then less and less often, instead of 6 hours later
 
 ## 0.68.0 (2026-12-31)
 
