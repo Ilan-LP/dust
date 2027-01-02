@@ -717,6 +717,16 @@ impl App {
                 acts.push(Action::AutoUpdate(!auto));
             }
         });
+        let notes = self.updates.notes();
+        if !notes.is_empty() {
+            ui.add_space(14.0);
+            widgets::caption(ui, "NEW IN THE UPDATE");
+            card(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                    ui.label(RichText::new(notes).font(ty::SECONDARY.font()).color(p.dim));
+                });
+            });
+        }
         ui.add_space(14.0);
         widgets::caption(ui, "SUPPORT");
         card(ui, |ui| {

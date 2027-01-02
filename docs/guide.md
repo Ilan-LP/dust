@@ -303,7 +303,8 @@ local files** in the account menu forgets them (the files stay as they are).
   a like or follow) shows briefly in the bottom right corner.
 - **Updates itself**: new versions download and verify in the background, then *Restart to
   update* appears in the sidebar (a newer one out meanwhile replaces it, or the update
-  installs when you quit).
+  installs when you quit). Hover over it to see what's new, or read all of it in
+  Settings → About.
 - **Its own title bar on Windows:** dust draws the bar with its minimize, maximize and
   close buttons in its own colours. The window still moves, snaps and resizes by its edges
   as any other, and a double-click on the bar maximizes it.
@@ -485,8 +486,8 @@ kept as `dust.log.1`).
 
 ### Update check and radio stations
 
-The update check asks GitHub's public releases API for the latest version at startup and
-every 6 hours. Nothing about you or your listening is sent. **Check automatically** turns
+The update check asks GitHub's public API for the latest version at startup and every 6
+hours (sooner after a failed try), and for the changelog when there is a newer one. Nothing about you or your listening is sent. **Check automatically** turns
 it off.
 
 Radio Browser is asked only while the Radio page is used, and told which station was

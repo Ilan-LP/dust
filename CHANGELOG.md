@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- What's new in an update shows before you install it: on hover over the sidebar's update
+  button, and whole in Settings → About, with every version since yours
 - Windows and Linux: after *Restart to update*, the new version waits until the old one
   has closed, so it opens with the queue and the position you left
 - A check for updates or a download that fails (no network yet as dust starts, say) is

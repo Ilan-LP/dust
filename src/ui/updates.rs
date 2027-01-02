@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, SystemTime};
 
+/// Lines of what's new shown on hover over the sidebar button; Settings has them all.
+const HOVER_LINES: usize = 12;
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// After a check or download that failed; twice as long after each one more.
 const RETRY: Duration = Duration::from_secs(5 * 60);
@@ -61,6 +63,16 @@ impl Updates {
             next_check: SystemTime::now() + FIRST_CHECK,
             failures: 0,
             last_error: None,
+        }
+    }
+
+    /// What's new in the update found, for Settings ("" when there is none).
+    pub fn notes(&self) -> &str {
+        match &self.state {
+            State::UpToDate => "",
+            State::Downloading { release, .. } | State::Ready(release, _) | State::Manual(release) | State::Failed(release, _) => {
+                &release.notes
+            }
         }
     }
 
@@ -274,7 +286,19 @@ impl App {
         let icon_rect = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(14.0));
         icons::paint(ui.painter(), icon_rect, icon, color);
         text_left(ui.painter(), pos2(rect.left() + 38.0, rect.center().y), &label, ty::ITEM.strong(), color, rect.width() - 46.0);
-        if resp.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let resp = resp.on_hover_ui(|ui| {
+            ui.label(hint);
+            let notes = self.updates.notes();
+            if !notes.is_empty() {
+                let mut shown = notes.lines().take(HOVER_LINES).collect::<Vec<_>>().join("\n");
+                if notes.lines().count() > HOVER_LINES {
+                    shown += "\n… more in Settings → About";
+                }
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(shown).font(ty::SMALL.font()).color(p.dim));
+            }
+        });
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             acts.push(Action::InstallUpdate);
         }
     }
