@@ -210,7 +210,16 @@ impl Updates {
         }
     }
 
-    /// The sidebar button was clicked. Returns a restart when the update was
+    /// What Settings' button says while there's an update to install.
+    pub fn install_label(&self) -> Option<&'static str> {
+        match &self.state {
+            State::Ready(..) => Some("Restart"),
+            State::Manual(_) => Some("Download"),
+            State::UpToDate | State::Downloading { .. } | State::Failed(..) => None,
+        }
+    }
+
+    /// The sidebar button, or Settings', was clicked. Returns a restart when the update was
     /// swapped in; the caller relaunches and quits.
     fn act(&mut self, ctx: &egui::Context) -> Option<Restart> {
         match std::mem::replace(&mut self.state, State::UpToDate) {

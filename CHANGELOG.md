@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Sidebar: an icon for each page, and no more shortcuts or track counts beside them. Its
+  rows are closer together and Search is gone from it (the search field is on every
+  page), so more playlists show
+- Rows of cards have an arrow at each end to scroll them with a mouse
+- Settings → Shortcuts lists the keyboard shortcuts, and global shortcuts are set there
+  (they were in General). Settings' sections have icons too
+- Home, search and artist pages: section titles are large enough to read. The Flow panel
+  is shorter, its bars no longer run behind the play button, and its moods scroll when
+  they don't all fit (the last ones were left out)
+- Settings → About: with an update ready, the button restarts dust to install it, or
+  opens its download page
+- Settings: an icon for each setting, and shorter descriptions, none of them cut off.
+  The lines that only repeated a title are gone
+- The player bar says when nothing is playing
 - What's new in an update shows before you install it: on hover over the sidebar's update
   button, and whole in Settings → About, with every version since yours
 - Windows and Linux: after *Restart to update*, the new version waits until the old one
